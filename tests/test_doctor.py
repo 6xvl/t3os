@@ -333,6 +333,17 @@ class ParserTests(unittest.TestCase):
                              "checks": {}}, 2)["error"]
         self.assertEqual(error, "USER@box2: Permission denied (publickey).")
 
+    def test_the_host_name_behind_an_ssh_alias_is_not_shared(self):
+        for error, expected in (
+                ("ssh: Could not resolve hostname attic-pc.smithfamily.example: Name or service not known",
+                 "ssh: Could not resolve hostname box1: Name or service not known"),
+                ("ssh: connect to host attic-pc.local port 22: Connection refused",
+                 "ssh: connect to host box1 port 22: Connection refused"),
+                ("ssh: connect to host 192.0.2.20 port 22: Connection timed out",
+                 "ssh: connect to host IP port 22: Connection timed out"),
+                ("no answer after 75s", "no answer after 75s")):
+            self.assertEqual(doctor.mask({"name": "agents", "error": error, "checks": {}}, 1)["error"], expected)
+
     def test_no_part_of_a_dotted_host_name_is_left(self):
         # The order of a set changes with the hash seed, so one run can pass by luck.
         code = """if True:

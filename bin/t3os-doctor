@@ -1337,6 +1337,8 @@ def mask(host: dict, number: int) -> dict:
     """A result for a public bug report: no host, user, tailnet, address or key."""
     box = f"box{number}"
     names = {host["name"].rpartition("@")[2], host.get("hostname", ""), host.get("hostname", "").split(".")[0]}
+    # With an alias from ~/.ssh/config, ssh names the real host in its error.
+    names.update(re.findall(r"(?:resolve hostname|connect to host) (\S+?):? ", host.get("error", "")))
     clean = masker(box, names, host.get("user", ""))
     safe = {"name": box, "os": host.get("os", "")}
     if "error" in host:
