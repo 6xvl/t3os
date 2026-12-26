@@ -344,13 +344,15 @@ def masker() -> Callable[[str], str]:
 
 
 def failed_checks() -> List[str]:
-    """Names of the checks that fail now, never their details."""
+    """Names of the checks that fail now, never their details. `doctor.run` when the doctor gave no result."""
     try:
         out = subprocess.run([str(DOCTOR), "--json"], capture_output=True, text=True, timeout=90).stdout
         [host] = json.loads(out)
-        return sorted(name for name, check in host["checks"].items() if check["status"] == "FAIL")[:20]
+        if "error" not in host:
+            return sorted(name for name, check in host["checks"].items() if check["status"] == "FAIL")[:20]
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
-        return []
+        pass
+    return ["doctor.run"]
 
 
 def read_drafts() -> List[dict]:

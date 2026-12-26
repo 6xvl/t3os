@@ -125,6 +125,22 @@ class CommandTests(unittest.TestCase):
         return t3os.history()[0]
 
 
+class FailedChecksTests(unittest.TestCase):
+    def test_a_doctor_without_a_result_is_not_a_healthy_pc(self):
+        def result(**host):
+            return json.dumps([{"name": "local", "checks": {}, **host}])
+        checks = {"limits.disk": {"status": "FAIL", "detail": ""}, "boot.kernel": {"status": "OK", "detail": ""}}
+        for expected, out in (
+                (["limits.disk"], result(checks=checks)),
+                ([], result(checks={"boot.kernel": checks["boot.kernel"]})),
+                (["doctor.run"], result(error="no answer after 75s")),
+                (["doctor.run"], ""),
+                (["doctor.run"], t3os.subprocess.TimeoutExpired("t3os-doctor", 90))):
+            done = out if isinstance(out, Exception) else [t3os.subprocess.CompletedProcess([], 1, out, "")]
+            with self.subTest(out=out), mock.patch.object(t3os.subprocess, "run", side_effect=done):
+                self.assertEqual(t3os.failed_checks(), expected)
+
+
 class ReleaseTests(CommandTests):
     def test_only_a_plain_version_passes(self):
         self.assertEqual(t3os.parse_version(text(NEW)), NEW)
