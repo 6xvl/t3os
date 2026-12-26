@@ -340,7 +340,11 @@ class ParserTests(unittest.TestCase):
                 ("ssh: connect to host attic-pc.local port 22: Connection refused",
                  "ssh: connect to host box1 port 22: Connection refused"),
                 ("ssh: connect to host 192.0.2.20 port 22: Connection timed out",
-                 "ssh: connect to host IP port 22: Connection timed out"),
+                 "ssh: connect to host box1 port 22: Connection timed out"),
+                ("ssh: Could not resolve hostname host-192.0.2.20.smithfamily.example: Name or service not known",
+                 "ssh: Could not resolve hostname box1: Name or service not known"),
+                ("ssh: Could not resolve hostname name: Name or service not known",
+                 "ssh: Could not resolve hostname box1: Name or service not known"),
                 ("no answer after 75s", "no answer after 75s")):
             self.assertEqual(doctor.mask({"name": "agents", "error": error, "checks": {}}, 1)["error"], expected)
 
