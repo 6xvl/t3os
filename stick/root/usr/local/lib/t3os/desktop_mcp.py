@@ -19,9 +19,23 @@ desktop.sh registers it for each agent:
   ~/.codex/config.toml: [mcp_servers.desktop], with default_tools_approval_mode = "approve"
 """
 
+import _thread
 import json
 import os
 import sys
+
+
+class Lazy:
+    """A module that loads when a tool first uses it: most sessions never call one, and each keeps this server running."""
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def __getattr__(self, attribute: str):
+        return getattr(__import__(self.name), attribute)
+
+
+base64, re, socket, stat, subprocess, threading, time = map(Lazy, (
+    "base64", "re", "socket", "stat", "subprocess", "threading", "time"))
 
 SHARED_DISPLAY = os.environ.get("T3OS_DISPLAY")
 SPACES = "/tmp/t3os-spaces"
@@ -42,28 +56,10 @@ minutes after the session ends."""
 SHARED = """Your desktop tools use the shared screen DISPLAY={d}. Other sessions and
 people can use it too."""
 
-class _LazyLock:
-    """Defers importing threading until the first tool call."""
-
-    __slots__ = ("_lock",)
-
-    def __init__(self) -> None:
-        self._lock = None
-
-    def __enter__(self) -> None:
-        if self._lock is None:
-            import threading
-            self._lock = threading.Lock()
-        self._lock.acquire()
-
-    def __exit__(self, *args) -> None:
-        self._lock.release()
-
-
 space: dict = {}  # n, display, port once this session has a screen
-lock = _LazyLock()  # tools can run in parallel; they share one space
-mouse_lock = _LazyLock()  # a click during a drag would release the button
-type_lock = _LazyLock()  # two texts at once would take each other's spare keys
+lock = _thread.allocate_lock()  # tools can run in parallel; they share one space
+mouse_lock = _thread.allocate_lock()  # a click during a drag would release the button
+type_lock = _thread.allocate_lock()  # two texts at once would take each other's spare keys
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
 
@@ -78,9 +74,6 @@ class Image:
 def daemon(msg: dict, retry: bool = True) -> dict:
     """Sends one request on this session's daemon connection. Opens it and
     creates the space on first use. Call with lock held."""
-    import socket
-    import stat
-
     if "conn" not in space:
         # Every account can write to /tmp. Whoever owns this folder owns the socket in
         # it, gets this session's commands, and chooses the screen that it uses.
@@ -131,8 +124,6 @@ def owned() -> bool:
     """Whether the daemon still holds this session's connection, and so its
     screen. A restarted daemon closed it, and may have given the same screen
     number to another session, so the X socket alone proves nothing."""
-    import socket
-
     try:
         return space["conn"].recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) != b""
     except BlockingIOError:
@@ -143,8 +134,6 @@ def owned() -> bool:
 
 def answers(path: str) -> bool:
     """Whether a server listens on this socket. A killed X server leaves the file."""
-    import socket
-
     with socket.socket(socket.AF_UNIX) as probe:
         probe.settimeout(2)
         try:
@@ -205,8 +194,6 @@ def told(text: str = "ok") -> str:
 
 def run(*args: str, timeout: float = 30) -> bytes:
     """Runs a command on this session's screen and returns its stdout."""
-    import subprocess
-
     out = subprocess.run(args, env={**os.environ, "DISPLAY": display()}, capture_output=True, timeout=timeout)
     if out.returncode != 0:
         raise RuntimeError(out.stderr.decode(errors="replace").strip() or f"{args[0]} failed")
@@ -222,8 +209,6 @@ def spawn(args: list[str]) -> str:
     in the session's working directory. In a space the daemon starts it inside
     the space's slice as a systemd unit; returns the unit name, or "" when the
     screen is shared."""
-    import subprocess
-
     if SHARED_DISPLAY:
         subprocess.Popen(args, env={**os.environ, "DISPLAY": SHARED_DISPLAY}, start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -236,8 +221,6 @@ def spawn(args: list[str]) -> str:
 
 
 def xprop(d: str, *args: str) -> str | None:
-    import subprocess
-
     out = subprocess.run(["xprop", *args], env={**os.environ, "DISPLAY": d}, capture_output=True,
                          text=True, timeout=10)
     return out.stdout if out.returncode == 0 else None
@@ -248,9 +231,6 @@ def app_windows(d: str, first_only: bool = False) -> list[str] | None:
     without the tint2 top bar. None if the window manager is not up yet.
     Windows that close during the scan are skipped. first_only stops at the
     first app window."""
-    import re
-    import subprocess
-
     env = {**os.environ, "DISPLAY": d}
     out = xprop(d, "-root", "_NET_CLIENT_LIST")
     if out is None:
@@ -301,8 +281,6 @@ def tool(fn):
 
 
 def check_screen(d: str, kind: str) -> None:
-    import subprocess
-
     try:
         probe = subprocess.run(["xdpyinfo", "-display", d], capture_output=True, timeout=30)
     except subprocess.TimeoutExpired:
@@ -313,8 +291,6 @@ def check_screen(d: str, kind: str) -> None:
 
 def shared_on_tailnet(port: int) -> bool:
     # The daemon retries failed forwards when other screens open or close.
-    import subprocess
-
     try:
         status = subprocess.check_output(["tailscale", "serve", "status", "--json"],
                                          stderr=subprocess.DEVNULL, timeout=2)
@@ -378,8 +354,6 @@ def mouse(x: int, y: int, *args: str) -> str:
 def click(x: int, y: int, button: str = "left", count: int = 1) -> str:
     """Move the mouse to (x, y) and click. button: left, middle, or right.
     count: 2 gives a double click."""
-    import subprocess
-
     reply = mouse(x, y, "click", "--repeat", str(count), BUTTONS[button])
     # Openbox can hold the click back while the app already gets keys. Xlib exits if the
     # screen goes away, so it runs in a process of its own.
@@ -419,9 +393,6 @@ def set_keys(codes: list[str], names: list[str]) -> None:
 
 
 def type_with_spare_keys(text: str) -> None:
-    import re
-    import time
-
     # xdotool puts a character that has no key on a spare key, and takes it off
     # again right after the press. An app that reads the key later loses the
     # character. So put them on spare keys before typing, and leave them there
@@ -464,8 +435,6 @@ def without_alt(keys: str) -> str:
     """Replaces the key names that xdotool sends with Alt by their keycodes. The
     keyboard map says that Alt+F5 gives F5 too. The xdotool in Ubuntu reads
     that as "F5 needs Alt"."""
-    import re
-
     names = r"\b(?:F\d+|KP_(?:Add|Divide|Multiply|Subtract))\b"
     if not re.search(names, keys):
         return keys
@@ -524,39 +493,26 @@ def launch(command: str) -> str:
 @tool
 def wait(seconds: float = 1.0) -> str:
     """Wait up to 30 seconds. Use this while a page or app loads."""
-    import time
-
     time.sleep(min(seconds, 30))
     return told()
 
 
 # ------------------------------------------------------------------ MCP over stdio
 
-out_lock = _LazyLock()
+out_lock = _thread.allocate_lock()
 
 
 def send(msg: dict) -> None:
-    line = json.dumps(msg) + "\n"
-    if out_lock._lock is None:
-        sys.stdout.write(line)
-        sys.stdout.flush()
-        return
     with out_lock:
-        sys.stdout.write(line)
+        sys.stdout.write(json.dumps(msg) + "\n")
         sys.stdout.flush()
 
 
 def content(result) -> list[dict]:
     """A tool's return value as MCP content blocks."""
     items = result if isinstance(result, list) else [result]
-    blocks = []
-    for item in items:
-        if isinstance(item, Image):
-            import base64
-            blocks.append({"type": "image", "data": base64.b64encode(item.data).decode(), "mimeType": "image/png"})
-        else:
-            blocks.append({"type": "text", "text": str(item)})
-    return blocks
+    return [{"type": "image", "data": base64.b64encode(i.data).decode(), "mimeType": "image/png"}
+            if isinstance(i, Image) else {"type": "text", "text": str(i)} for i in items]
 
 
 def call(rid, params: dict) -> None:
@@ -564,7 +520,6 @@ def call(rid, params: dict) -> None:
     agent as an error result, not a protocol error."""
     key = (params.get("_meta") or {}).get("threadId")
     if key and not session["key"]:
-        import re
         session["key"] = re.sub(r"[^A-Za-z0-9-]", "", str(key))[:64]
     try:
         fn = TOOLS[params["name"]][0]
@@ -586,10 +541,6 @@ def serve() -> None:
         if rid is None or method is None:
             continue  # a notification, or a reply to us
         if method == "tools/call":
-            import threading
-            for item in (lock, mouse_lock, type_lock, out_lock):
-                if item._lock is None:
-                    item._lock = threading.Lock()
             threading.Thread(target=call, args=(rid, params), daemon=True).start()
             continue
         if method == "initialize":
