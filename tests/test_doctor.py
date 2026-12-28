@@ -354,7 +354,7 @@ class ParserTests(unittest.TestCase):
         for withdrawn in ({**new, "version": "0.0.11", "commit": "c" * 40}, {**new, "version": "0.1.0", "modified": True}):
             result, detail = status(withdrawn)
             self.assertEqual(result, doctor.WARN)
-            self.assertIn("withdrawn", detail)
+            self.assertIn("withdrawn or never released", detail)
 
     def test_shared_results_have_no_private_names(self):
         host = {"name": "octocat@attic-pc", "hostname": "attic-pc", "user": "octocat", "os": "Linux 7.3.0-15-generic",
