@@ -508,8 +508,8 @@ tar() { :; }
 
 
 class GitHubSetupTests(unittest.TestCase):
-    def test_final_ssh_check_uses_the_authentication_message(self):
-        # Run the final remote command with a simulated reply from GitHub.
+    def test_final_checks_fail_without_a_login_or_the_authentication_message(self):
+        # Run the final remote command with simulated replies from GitHub.
         mocks = r"""
 gh() { :; }
 ssh() {
@@ -517,7 +517,7 @@ ssh() {
         hostname) echo box ;;
         *known_hosts*) cat >/dev/null ;;
         *"gh api user"*) bash -c '
-            gh() { echo octocat; }
+            gh() { [[ $gh_code == 0 ]] && echo octocat || { echo "gh: Bad credentials (HTTP 401)" >&2; return 1; }; }
             git() { :; }
             ssh() { echo "$ssh_reply" >&2; return "$ssh_code"; }
         '"${!#}" ;;
@@ -525,17 +525,20 @@ ssh() {
 }
 """
         script = mocks + (STICK / "github.sh").read_text()
-        for code, reply in ((1, "Hi octocat! You've successfully authenticated, but GitHub does not provide shell access."),
-                            (255, "Permission denied (publickey).")):
-            with self.subTest(code=code):
-                env = {"GIT_NAME": "Tester", "GIT_EMAIL": "tester@example.org", "ssh_reply": reply, "ssh_code": str(code)}
+        greeting = "Hi octocat! You've successfully authenticated, but GitHub does not provide shell access."
+        for gh_code, ssh_code, ssh_reply, error in ((0, 1, greeting, None),
+                                                    (0, 255, "Permission denied (publickey).", "Permission denied (publickey)."),
+                                                    (1, 1, greeting, "gh: Bad credentials (HTTP 401)")):
+            with self.subTest(gh_code=gh_code, ssh_code=ssh_code):
+                env = {"GIT_NAME": "Tester", "GIT_EMAIL": "tester@example.org", "gh_code": str(gh_code),
+                       "ssh_reply": ssh_reply, "ssh_code": str(ssh_code)}
                 result = subprocess.run(["bash", "-c", script, "github", "box"], env=env, text=True, capture_output=True)
-                if code == 1:
+                if error:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(error, result.stderr)
+                else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertIn("successfully authenticated", result.stdout)
-                else:
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
-                    self.assertIn(reply, result.stderr)
 
     def test_existing_signing_key_is_not_readded_under_pipefail(self):
         # When `gh api user/ssh_signing_keys` emits more than a pipe buffer, `grep -qF`

@@ -60,7 +60,8 @@ fi
 
 echo "== $name: GitHub checks"
 # GitHub exits 1 even when it accepts the key.
-r 'echo "gh: $(gh api user --jq .login)"
+r 'login=$(gh api user --jq .login) || exit
+   echo "gh: $login"
    reply=$(ssh -T git@github.com </dev/null 2>&1) || :
    echo "$reply" | grep -ow "successfully authenticated" || {
      echo "github: SSH check failed: $reply" >&2
