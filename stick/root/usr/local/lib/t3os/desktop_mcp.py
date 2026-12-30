@@ -20,6 +20,7 @@ desktop.sh registers it for each agent:
 """
 
 import base64
+import fcntl
 import json
 import os
 import re
@@ -446,6 +447,17 @@ def type_with_spare_keys(text: str) -> None:
         set_keys(spare, [""] * used)  # Openbox is busy for a while after each key, also an unused one
 
 
+def wait_for_turn(file) -> None:
+    """Sessions on a shared screen must not use its spare keys at the same time."""
+    while True:
+        try:
+            return fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if getattr(calling, "id", None) in cancelled:
+                raise RuntimeError("Stopped. No text was typed.") from None
+            time.sleep(0.05)
+
+
 @tool
 def type_text(text: str) -> str:
     """Type text into the window that has focus. A line break presses Return,
@@ -453,9 +465,12 @@ def type_text(text: str) -> str:
     # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
     text = text.replace("\r\n", "\n").replace("\n", "\r")
     with input_lock:
-        # Only a private screen has one owner of its spare keys.
-        if text.isascii() or SHARED_DISPLAY:
+        if text.isascii():
             type_keys(text)
+        elif SHARED_DISPLAY:
+            with open(__file__) as turn:  # a lock on this file ends with its process
+                wait_for_turn(turn)
+                type_with_spare_keys(text)
         else:
             type_with_spare_keys(text)
     return told()
