@@ -1374,8 +1374,6 @@ def mask_ipv6(match: "re.Match[str]") -> str:
         return text
     if len(groups) == 1 and text.endswith("::") and re.match(r"[\w{*]", after):  # f32::MAX, use cc::{Build}
         return text
-    if not re.search(r"\d", text) and ":" not in text.strip(":").replace("::", ""):  # serde::de, E::A
-        return text
     return "IP"
 
 
