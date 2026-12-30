@@ -447,11 +447,12 @@ def type_with_spare_keys(text: str) -> None:
         set_keys(spare, [""] * used)  # Openbox is busy for a while after each key, also an unused one
 
 
-def wait_for_turn(file) -> None:
-    """Sessions on a shared screen must not use its spare keys at the same time."""
+def wait_for_turn(folder: int) -> None:
+    """Sessions on a shared screen must not use its spare keys at the same time.
+    The lock ends with its process."""
     while True:
         try:
-            return fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             if getattr(calling, "id", None) in cancelled:
                 raise RuntimeError("Stopped. No text was typed.") from None
@@ -468,9 +469,12 @@ def type_text(text: str) -> str:
         if text.isascii():
             type_keys(text)
         elif SHARED_DISPLAY:
-            with open(__file__) as turn:  # a lock on this file ends with its process
+            turn = os.open(os.path.expanduser("~"), os.O_RDONLY)  # other accounts cannot open and lock it
+            try:
                 wait_for_turn(turn)
                 type_with_spare_keys(text)
+            finally:
+                os.close(turn)
         else:
             type_with_spare_keys(text)
     return told()

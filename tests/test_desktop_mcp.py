@@ -187,7 +187,7 @@ class DesktopMcpTests(unittest.TestCase):
         stopped = session("stopped")
         stopped.cancelled.add(7)
         stopped.calling.id = 7
-        with ThreadPoolExecutor(2) as pool:
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home), ThreadPoolExecutor(2) as pool:
             first = pool.submit(session("first").type_text, "\u00e9")
             try:
                 self.assertTrue(typing.wait(10))
