@@ -78,22 +78,21 @@ class FileTests(unittest.TestCase):
                                    "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID"), "/dev/null")
             agent["BASH_ENV"] = "/usr/local/lib/t3os/agent-shell.sh"
             tmux = ["tmux", "-f", str(ROOT / "etc/tmux.conf")]
-            # The last one starts a server too, with a BASH_ENV of its own.
-            for name, env, kept in (("agent", person | agent, {"T3OS_SCREEN"}), ("person", person, set()),
-                                    ("own", person | {"BASH_ENV": "/dev/null"}, {"BASH_ENV"})):
-                if name == "own":
-                    subprocess.run([*tmux, "kill-server"], env=person, check=True)
-                try:
-                    subprocess.run([*tmux, "new-session", "-d", "-s", name, f"env >'{tmp}/{name}'; tmux wait-for -S {name}; sleep 60"],
+            # The last one has a server of its own, and a BASH_ENV that is not from t3os.
+            try:
+                for name, server, env, kept in (("agent", "shared", person | agent, {"T3OS_SCREEN"}),
+                                                ("person", "shared", person, set()),
+                                                ("own", "own", person | {"BASH_ENV": "/dev/null"}, {"BASH_ENV"})):
+                    call = [*tmux, "-L", server]
+                    subprocess.run([*call, "new-session", "-d", "-s", name, f"env >'{tmp}/{name}'; tmux wait-for -S {name}; sleep 60"],
                                    env=env, check=True, timeout=10)
-                    subprocess.run([*tmux, "wait-for", name], env=person, check=True, timeout=10)
+                    subprocess.run([*call, "wait-for", name], env=person, check=True, timeout=10)
                     found = {line.split("=", 1)[0] for line in Path(tmp, name).read_text().splitlines()}
                     self.assertIn("HOME", found)
                     self.assertEqual(found & set(agent), kept)
-                except BaseException:
-                    subprocess.run([*tmux, "kill-server"], env=person, capture_output=True)
-                    raise
-            subprocess.run([*tmux, "kill-server"], env=person, check=True)
+            finally:
+                for server in ("shared", "own"):
+                    subprocess.run([*tmux, "-L", server, "kill-server"], env=person, capture_output=True)
 
     def test_background_job_command_keeps_shell_variables(self):
         # Without the option, systemd empties ${VAR} before the shell of the job sees it.
