@@ -29,7 +29,8 @@ lsblk() {
     esac
 }
 mountpoint() { [ -d "$2" ]; }
-mount() { [ "$*" = "-o remount,ro $sys/efivars" ] && [ "$firmware" = full ] && touch "$sys/read-only"; }
+rm() { [ "$firmware" != stuck ] && command rm "$@"; }
+mount() { [ "$*" = "-o remount,ro $sys/efivars" ] && case $firmware in full|stuck) ;; *) false ;; esac && touch "$sys/read-only"; }
 wipefs() {
     case "$5 $layout" in
         "/dev/$full unreadable") return 1 ;;
@@ -75,16 +76,18 @@ class DiskGuardTests(unittest.TestCase):
                 self.assertEqual(after, before, "stopped, but the installer has a disk")
                 return result.stderr
             disk = result.stdout.split("installing on /dev/")[1].split()[0]
-            nvram = "false" if firmware == "full" else "true"
+            nvram = "false" if firmware in ("full", "stuck") else "true"
             self.assertEqual(after, before.replace("@DISK@", f"/dev/{disk}").replace("nvram: true", f"nvram: {nvram}"))
             self.assertIn(f"update_nvram: {nvram}", after)
-            self.assertEqual(Path(tmp, "read-only").exists(), firmware == "full")
-            self.assertEqual(list(Path(tmp, "efivars").glob("*")), [])  # nothing stays in the firmware
+            self.assertEqual(Path(tmp, "read-only").exists(), nvram == "false")
+            if firmware != "stuck":
+                self.assertEqual(list(Path(tmp, "efivars").glob("*")), [])  # nothing stays in the firmware
             return disk
 
     def test_a_full_firmware_does_not_stop_the_install_after_the_erase(self):
         self.assertEqual(self.install(NVME, firmware="room"), "nvme0n1")
         self.assertEqual(self.install(NVME, firmware="full"), "nvme0n1")
+        self.assertEqual(self.install(NVME, firmware="stuck"), "nvme0n1")  # the trial cannot be removed
         self.assertIn("NO-BOOT-ENTRY", self.install(NVME, firmware="full, and stays writable"))
 
     def test_unattended_install_requires_blank_disks(self):

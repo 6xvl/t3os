@@ -81,7 +81,7 @@ if mountpoint -q "$vars"; then
   # The attributes and then 1000 bytes, more than an entry needs. Not dd: Ubuntu's cannot write here.
   printf '\007\000\000\000%01000d' 0 >"$trial" || nvram=false
   chattr -i "$trial" 2>/dev/null || true
-  rm -f "$trial" || true
+  rm -f "$trial" || nvram=false
   if [ "$nvram" = false ]; then
     echo "t3os: the firmware has no room for a boot entry. GRUB goes only into EFI/BOOT."
     mount -o remount,ro "$vars" || stop NO-BOOT-ENTRY "THE PC CANNOT STORE A BOOT ENTRY" \
