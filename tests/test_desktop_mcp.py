@@ -317,13 +317,26 @@ class DesktopMcpTests(unittest.TestCase):
                 server.SHARED_DISPLAY, server.KEYS_WAIT, server.calling.id = None, 0, 7
                 server.cancelled.add(7)
                 with mock.patch.object(server, "run", return_value=b"keycode   8 =\n") as run, \
-                        mock.patch.object(server, "check_points"):
+                        mock.patch.object(server, "check_points") as check:
                     with self.assertRaisesRegex(RuntimeError, "Stopped"):
                         getattr(server, tool)(*args)
                     run.assert_not_called()
+                    check.assert_not_called()
                     server.calling.id = 8
                     getattr(server, tool)(*args)
                     run.assert_called()
+
+    def test_a_stop_during_the_check_of_the_screen_size_prevents_the_click(self):
+        server = load_server()
+        server.calling.id = 7
+
+        def run(*args, **_):
+            self.assertEqual(args, ("xdotool", "getdisplaygeometry"))
+            server.cancelled.add(7)
+            return b"1280 800\n"
+
+        with mock.patch.object(server, "run", run), self.assertRaisesRegex(RuntimeError, "Stopped"):
+            server.click(10, 20)
 
     def test_a_line_break_types_a_return_key(self):
         server = load_server()

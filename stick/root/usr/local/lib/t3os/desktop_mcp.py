@@ -378,6 +378,7 @@ def mouse(x: int, y: int, *args: str, wait_for: str = "", end: tuple = ()) -> st
     with input_lock:
         check_stop("The mouse did nothing.")
         check_points((x, y), end or (x, y))
+        check_stop("The mouse did nothing.")  # the size of the screen can take a while
         run("xdotool", "mousemove", str(x), str(y), *args)
         if wait_for:
             # Openbox can hold a button event back while the app already gets keys.
