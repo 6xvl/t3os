@@ -669,9 +669,16 @@ class DoctorTests(unittest.TestCase):
                 (r'{"text":"open \"~/Code/my shop/a.ts\" failed"}', r'{"text":"open \"~/Code/[redacted]\" failed"}'),
                 (r'{"text":"{\"cwd\":\"~/Code/Client \\\"Payroll\\\"/a.ts\"}"}', r'{"text":"{\"cwd\":\"~/Code/[redacted]\"}"}'),
                 (r'{"msg":"open \\\"~/Code/my shop\\\" failed"}', r'{"msg":"open \\\"~/Code/[redacted]\\\" failed"}'),
-                (r'{"msg":"open ~/Code/shop\\"}', '{"msg":"open ~/Code/[redacted]"}'),
+                (r'{"msg":"open ~/Code/shop\\"}', r'{"msg":"open ~/Code/[redacted]\\"}'),
                 ("~/Code/foo`bar/a", "~/Code/[redacted]"),
-                (r'["~/Code/Shop\\", "next"]', '["~/Code/[redacted]", "next"]'),
+                (r'["~/Code/Shop\\", "next"]', r'["~/Code/[redacted]\\", "next"]'),
+                ('["~/Code/", "--verbose"]', '["~/Code/", "--verbose"]'),
+                ('["(~/Code/shop", "worker:12)"]', '["(~/Code/[redacted]", "worker:12)"]'),
+                ("Cannot open `~/Code/shop`. Try `npm install`.", "Cannot open `~/Code/[redacted]`. Try `npm install`."),
+                ("Cannot read `~/Code/shop`/package.json. Try `npm install`.", "Cannot read `~/Code/[redacted] Try `npm install`."),
+                ("in '~/Code/shop. Try 'npm install'.", "in '~/Code/[redacted] Try 'npm install'."),
+                ("cannot access `~/Code/shop'. Try `--help' for more.", "cannot access `~/Code/[redacted]'. Try `--help' for more."),
+                ("`~/Code/shop`/private.ts", "`~/Code/[redacted]"),
                 ("`~/Code/Shop`Secret` failed", "`~/Code/[redacted]` failed"),
                 ("'~/Code/Ann's shop/a.ts' failed", "'~/Code/[redacted]' failed"),
                 # What stands behind the path stays readable.
@@ -684,6 +691,9 @@ class DoctorTests(unittest.TestCase):
                 ("'~/Code/shop/a.py' and 'x y'", "'~/Code/[redacted]' and 'x y'"),
                 ("don't open ~/Code/shop/a.ts, it's old", "don't open ~/Code/[redacted], it's old")):
             self.assertEqual(clean(text), hidden)
+        start = time.monotonic()
+        clean("`~/Code/shop " + r'\\"' * 200 + ";")  # a quote that never closes
+        self.assertLess(time.monotonic() - start, 1)
 
     def test_mask_hides_the_user_in_the_name_of_a_mount(self):
         for user, unit in (("octocat", "octocat"), ("ann-smith", r"ann\x2dsmith"), ("ann_s", "ann_s")):
