@@ -1442,7 +1442,12 @@ def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
               (r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b", "MAC"),
               (r"\b(en|wl|ww)x[0-9a-f]{12}\b", r"\1xMAC")]  # names that systemd makes from the MAC
     # The name of a project is private too. The folder before it is hidden already when a Wi-Fi has the same name.
-    rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\[redacted\]|\.t3/(?:worktrees|projects|scratch|\[redacted\])))/[^\s'\",;:)]+", r"\1/[redacted]"))
+    folder = rf"(~/(?:{'|'.join(CODE_ROOTS)}|\[redacted\]|\.t3/(?:worktrees|projects|scratch|\[redacted\])))/"
+    # In quotes, or in brackets with a line number, the name can have spaces. In quotes, an option or "&&" ends it too.
+    name = r"[^\n:~|;]{1,300}?"
+    rules.append((rf"(['\"`]){folder}{name}(?=(?::\d+)*\1| -[-\w]| && )", r"\1\2/[redacted]"))
+    rules.append((rf"(?<=\(){folder}{name}(?=(?::\d+)+\))", r"\1/[redacted]"))
+    rules.append((folder + r"[^\s'\",;:)]+", r"\1/[redacted]"))
     # Claude Code names a folder after the whole path of a project: /tmp/claude-1000/-home-ann-Code-shop
     rules.append((r"(?<![\w-])(-(?:home|Users)-)[\w-]+", r"\1[redacted]"))
     # With the domain behind it: a log can have the full name when the PC knows only the short one.
