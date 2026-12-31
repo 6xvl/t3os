@@ -56,7 +56,7 @@ lock = threading.Lock()  # tools can run in parallel; they share one space
 input_lock = threading.Lock()  # a click during typing can send half the text to another field
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
-calling = threading.local()  # .id: the tool call that this thread runs
+calling = threading.local()  # .id: the tool call that this thread runs. .typing: see type_text
 cancelled: set = set()  # ids of tool calls that the person stopped, for example with Escape
 
 
@@ -78,8 +78,8 @@ def daemon(msg: dict, retry: bool = True) -> dict:
         except OSError:
             owner = None  # no service yet: the connection below says so
         if owner and (not stat.S_ISDIR(owner.st_mode) or owner.st_uid != os.getuid()):
-            raise RuntimeError(f"{SPACES} does not belong to this user. Remove it (sudo rm -rf {SPACES}), "
-                               "then run: systemctl --user restart t3os-spaced")
+            raise RuntimeError(f"{SPACES} does not belong to this user, so this session gets no screen. The open "
+                               f"screens of user ID {owner.st_uid} can be in it. Ask your user before you delete it.")
         conn = socket.socket(socket.AF_UNIX)
         try:
             conn.connect(f"{SPACES}/ctl.sock")
@@ -171,6 +171,10 @@ def display() -> str:
                                f"DISPLAY={space['display']}. Start your apps again on "
                                f"DISPLAY={space['display']}. Chrome now saves downloads in "
                                f"~/Downloads/screen-{space['n']}/.")
+        if hasattr(calling, "typing"):
+            if calling.typing not in (None, space["conn"]):
+                raise RuntimeError("The screen was replaced while typing. The rest of the text was not typed.")
+            calling.typing = space["conn"]
         return space["display"]
 
 
@@ -356,8 +360,15 @@ def screenshot():
     return [image, note] if note else image
 
 
+def check_stop(done: str) -> None:
+    """Keys and clicks wait for the text before them. The person can stop the agent in that time."""
+    if getattr(calling, "id", None) in cancelled:
+        raise RuntimeError(f"Stopped. {done}")
+
+
 def mouse(x: int, y: int, *args: str, wait_for: str = "") -> str:
     with input_lock:
+        check_stop("The mouse did nothing.")
         run("xdotool", "mousemove", str(x), str(y), *args)
         if wait_for:
             # Openbox can hold a button event back while the app already gets keys.
@@ -403,8 +414,7 @@ def type_keys(text: str) -> None:
     # In parts, because xdotool types all that it got, also after the person stopped the agent.
     # Each Return key is a part of its own, so a stop in the middle of a line does not run it.
     while text:
-        if getattr(calling, "id", None) in cancelled:
-            raise RuntimeError("Stopped. Only a part of the text was typed.")
+        check_stop("Only a part of the text was typed.")
         # It types about 140 characters per second. Leave room for a busy box.
         end = 1 if text[0] == "\r" else len(text[:100].split("\r")[0])
         run("xdotool", "type", "--delay", "12", "--", text[:end], timeout=33)
@@ -454,8 +464,7 @@ def wait_for_turn(folder: int) -> None:
         try:
             return fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            if getattr(calling, "id", None) in cancelled:
-                raise RuntimeError("Stopped. No text was typed.") from None
+            check_stop("No text was typed.")
             time.sleep(0.05)
 
 
@@ -466,17 +475,24 @@ def type_text(text: str) -> str:
     # xdotool types "\n" as Linefeed, which GTK ignores, and "\r" as Return.
     text = text.replace("\r\n", "\n").replace("\n", "\r")
     with input_lock:
-        if text.isascii():
-            type_keys(text)
-        elif SHARED_DISPLAY:
-            turn = os.open(os.path.expanduser("~"), os.O_RDONLY)  # other accounts cannot open and lock it
-            try:
-                wait_for_turn(turn)
+        check_stop("No text was typed.")
+        # The text goes to xdotool in parts. When the screen dies, display() makes a new one,
+        # and the rest must not go there. So this has the connection of the first part.
+        calling.typing = None
+        try:
+            if text.isascii():
+                type_keys(text)
+            elif SHARED_DISPLAY:
+                turn = os.open(os.path.expanduser("~"), os.O_RDONLY)  # other accounts cannot open and lock it
+                try:
+                    wait_for_turn(turn)
+                    type_with_spare_keys(text)
+                finally:
+                    os.close(turn)
+            else:
                 type_with_spare_keys(text)
-            finally:
-                os.close(turn)
-        else:
-            type_with_spare_keys(text)
+        finally:
+            del calling.typing
     return told()
 
 
@@ -501,6 +517,7 @@ def key(keys: str) -> str:
     """Press keys. Use xdotool syntax. Examples: "Return", "ctrl+l", "alt+Tab".
     For keys in order, use "ctrl+a BackSpace"."""
     with input_lock:
+        check_stop("No key was pressed.")
         run("xdotool", "key", "--", *without_alt(keys).split())
     return told()
 
