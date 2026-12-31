@@ -184,18 +184,34 @@ class DesktopMcpTests(unittest.TestCase):
             server.run = run
             return server
 
-        stopped = session("stopped")
-        stopped.cancelled.add(7)
-        stopped.calling.id = 7
-        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home), ThreadPoolExecutor(2) as pool:
+        stopped, waiting = session("stopped"), threading.Event()
+        real = stopped.fcntl
+
+        def flock(*args):
+            try:
+                real.flock(*args)
+            except BlockingIOError:
+                waiting.set()
+                raise
+
+        stopped.fcntl = mock.Mock(LOCK_EX=real.LOCK_EX, LOCK_NB=real.LOCK_NB, flock=flock)
+
+        def type_and_stop():
+            stopped.calling.id = 7  # each thread has its own
+            stopped.type_text("\u00f1")
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, HOME=home), ThreadPoolExecutor(3) as pool:
             first = pool.submit(session("first").type_text, "\u00e9")
             try:
                 self.assertTrue(typing.wait(10))
                 second = pool.submit(session("second").type_text, "\u00fc")
                 with self.assertRaises(TimeoutError):
                     second.result(0.3)
+                third = pool.submit(type_and_stop)
+                self.assertTrue(waiting.wait(10))
+                stopped.cancelled.add(7)
                 with self.assertRaisesRegex(RuntimeError, "Stopped"):  # does not wait for the first
-                    stopped.type_text("\u00f1")
+                    third.result(5)
             finally:
                 go_on.set()
             self.assertEqual((first.result(10), second.result(10)), ("ok", "ok"))
